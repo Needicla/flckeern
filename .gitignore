@@ -1,0 +1,5 @@
+_site/
+__pycache__/
+.env
+compare_ratings.py
+ratings_check.csv
