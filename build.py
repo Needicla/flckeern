@@ -74,7 +74,7 @@ def list_films(ratings, basics):
 
 
 def list_people(ids, principals, names_file):
-    """film id -> (up to 3 directors, up to 5 actors), in IMDb's billing order."""
+    """film id -> (directors, actors), in IMDb's billing order. The page shows only the first few."""
     wanted = {i.encode() for i in ids}
     credits, needed = {}, set()
     with gzip.open(principals, "rb") as f:
@@ -83,9 +83,9 @@ def list_people(ids, principals, names_file):
             if imdb_id not in wanted:
                 continue
             directors, actors = credits.setdefault(imdb_id.decode(), ([], []))
-            if job == b"director" and len(directors) < 3:
+            if job == b"director":
                 directors.append(person)
-            elif job in (b"actor", b"actress") and len(actors) < 5:
+            elif job in (b"actor", b"actress"):
                 actors.append(person)
             else:
                 continue

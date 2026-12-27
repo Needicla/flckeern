@@ -83,8 +83,7 @@ details input[type=text] { background: #333; border: 0; border-radius: 4px; padd
 .people { border-top: 1px solid #404040; padding-top: 10px; }
 .people div { margin-bottom: 4px; }
 .people span { color: #999; font-size: 14px; margin-right: 6px; }
-.people button { text-decoration: underline; }
-.people button:hover { color: #4caf50; }
+.people a:hover { color: #4caf50; }
 .scores { text-align: center; }
 .avg { width: 65px; height: 65px; border-radius: 50%; margin: 3px auto 17px; font-size: 32px; line-height: 65px; color: #fff; text-align: center; background: #4caf50; }
 .avg.mid { background: #c77700; } .avg.low { background: #c62828; } .avg.none { background: #4d4d4d; }
@@ -283,11 +282,17 @@ $$("[data-icon]").forEach(b => b.append(icon(b.dataset.icon)));
 // ---------- saved settings ----------
 const duration = min => [min >= 60 && Math.floor(min / 60) + "h", (min % 60 || min < 60) && min % 60 + "m"].filter(Boolean).join(" ");
 const newSeed = () => Math.random().toString(36).slice(2);
-const saved = (() => { try { return JSON.parse(localStorage.flckeern) || {}; } catch { return {}; } })();
-const prefs = { marks: {}, sort: "avg", dir: "desc", view: "list", weights: { rt: 1, mc: 1, imdb: 1, lb: 1 }, filters: {}, more: false, ...saved };
-const save = () => { try { localStorage.flckeern = JSON.stringify(prefs); } catch {} };
+const stored = name => { try { return JSON.parse(localStorage[name]) || {}; } catch { return {}; } };
+const store = (name, value) => { try { localStorage[name] = JSON.stringify(value); } catch {} };
+const prefs = { sort: "avg", dir: "desc", view: "list", weights: { rt: 1, mc: 1, imdb: 1, lb: 1 }, filters: {}, more: false, ...stored("flckeern") };
+if (!localStorage["flckeern-marks"]) store("flckeern-marks", prefs.marks || {}); // lists used to be kept in prefs
+let marks = stored("flckeern-marks"); // film id -> lists it is on
+// Several tabs may be open, so write only what changed and pick up marks made elsewhere.
+const save = (...keys) => store("flckeern", { ...stored("flckeern"), ...Object.fromEntries(keys.map(k => [k, prefs[k]])) });
+addEventListener("storage", e => { if (e.key === "flckeern-marks") marks = stored("flckeern-marks"); });
 let seed = newSeed();
-let mode = {};        // {} = browse, {list}, or {title}
+let mode = {};        // {} = browse, {list}, {title}, or {person, sort, dir}
+const order = () => mode.person ? mode : prefs; // a person's page has its own sorting
 let films = [], built = 0, results = [], shown = 0, run = 0;
 
 // ---------- filter controls ----------
@@ -366,7 +371,7 @@ function showMore(open) {
   $$(".more").forEach(m => m.hidden = !open);
   $("#more i").textContent = open ? "More Options ▴" : "More Options ▾";
   $("#more").ariaExpanded = String(open);
-  prefs.more = open; save();
+  prefs.more = open; save("more");
 }
 
 // ---------- search ----------
@@ -389,7 +394,7 @@ function unpack(data) {
   // Ties keep this order: most rated first, counting IMDb and Letterboxd alike.
   films.sort((a, b) => (b.imdb_n + b.lb_n) - (a.imdb_n + a.lb_n));
 }
-const marksOf = f => prefs.marks[f.id] || [];
+const marksOf = f => marks[f.id] || [];
 
 function average(f) {
   let sum = 0, weight = 0;
@@ -408,6 +413,10 @@ function matcher() {
   if (mode.title) { // looks through everything, whatever the filters say
     const title = fold(mode.title);
     return f => title !== "" && f.folded.includes(title);
+  }
+  if (mode.person) { // everything they made: no filters at all
+    const person = fold(mode.person);
+    return f => f.names.includes(person);
   }
   if (mode.list) return f => marksOf(f).includes(mode.list);
   const p = { rt_n_min: "50", ...prefs.filters };
@@ -431,7 +440,7 @@ function matcher() {
 }
 function search() {
   for (const f of films) f.avg = average(f);
-  const field = prefs.sort, up = prefs.dir === "asc" && field !== "random" ? 1 : -1;
+  const field = order().sort, up = order().dir === "asc" && field !== "random" ? 1 : -1;
   const key = field === "random" ? f => shuffleKey(f.id) : field === "title" ? f => f.folded : f => f[field];
   const pairs = films.filter(matcher()).map(f => [f, key(f)]);
   pairs.sort(([, a], [, b]) => a == null || b == null ? (a == null) - (b == null) : a < b ? -up : a > b ? up : 0);
@@ -447,15 +456,17 @@ function start() {
   run++;
   $("#films").replaceChildren();
   $("#films").className = prefs.view;
-  $("#filters").hidden = !!(mode.list || mode.title);
-  $("#sort").value = prefs.sort;
-  $("#dir").textContent = prefs.dir === "asc" ? "↑" : "↓";
-  $("#dir").title = prefs.dir === "asc" ? "Lowest first" : "Highest first";
-  $("#dir").hidden = prefs.sort === "random";
+  $("#filters").hidden = !!(mode.list || mode.title || mode.person);
+  const { sort, dir } = order();
+  $("#sort").value = sort;
+  $("#dir").textContent = dir === "asc" ? "↑" : "↓";
+  $("#dir").title = dir === "asc" ? "Lowest first" : "Highest first";
+  $("#dir").hidden = sort === "random";
+  document.title = mode.person ? mode.person + " – Flckeern" : "Flckeern";
   $$("[data-view]").forEach(b => b.classList.toggle("on", b.dataset.view === prefs.view));
-  $$("#side [data-list]").forEach(b => b.classList.toggle("on", (mode.list || "") === b.dataset.list && !mode.title));
-  $("#heading").textContent = mode.title ? `Results for “${mode.title}”` : mode.list ? LISTS[mode.list] : "The Best Movies";
-  $("#intro").textContent = mode.list || mode.title ? "" : "Below is a list of movies ranked from best to worst using an average of critic and audience ratings. Click on an actor or director to browse a list of their top rated movies!";
+  $$("#side [data-list]").forEach(b => b.classList.toggle("on", (mode.list || "") === b.dataset.list && !mode.title && !mode.person));
+  $("#heading").textContent = mode.title ? `Results for “${mode.title}”` : mode.person ? `Movies with ${mode.person}` : mode.list ? LISTS[mode.list] : "The Best Movies";
+  $("#intro").textContent = mode.list || mode.title || mode.person ? "" : "Below is a list of movies ranked from best to worst using an average of critic and audience ratings. Click on an actor or director to browse a list of their top rated movies!";
   results = search();
   shown = 0;
   load();
@@ -469,9 +480,9 @@ function load() {
 }
 function drawNote() {
   const n = results.length;
-  $("#count").textContent = mode.list || mode.title ? `${n.toLocaleString()} ${n === 1 ? "movie" : "movies"}` : `Here are the top rated movies right now: ${n.toLocaleString()} found`;
+  $("#count").textContent = mode.list || mode.title || mode.person ? `${n.toLocaleString()} ${n === 1 ? "movie" : "movies"}` : `Here are the top rated movies right now: ${n.toLocaleString()} found`;
   $("#note").textContent = n ? (shown >= n ? "That's all of them." : "")
-    : mode.title ? "No film here has that title." : mode.list ? "Nothing here yet. Use the icons next to a film to add it." : "No films match these filters.";
+    : mode.person ? "No films here with that person." : mode.title ? "No film here has that title." : mode.list ? "Nothing here yet. Use the icons next to a film to add it." : "No films match these filters.";
 }
 const maybeLoad = () => { if (shown < results.length && $("#note").getBoundingClientRect().top < innerHeight + 900) load(); };
 addEventListener("scroll", maybeLoad, { passive: true });
@@ -504,7 +515,7 @@ function card(film) {
     return node;
   }
   const people = (label, names) => names.length > 0 && el("div", {}, el("span", { textContent: label }),
-    ...names.flatMap((n, i) => [i ? ", " : "", el("button", { textContent: n, onclick: () => browsePerson(n) })]));
+    ...names.flatMap((n, i) => [i ? ", " : "", personLink(n)]));
   const urls = { rt: film.rt_path && "https://www.rottentomatoes.com" + film.rt_path, mc: film.mc_path && "https://www.metacritic.com/movie" + film.mc_path, imdb: `https://www.imdb.com/title/${film.id}/`, lb: lbUrl };
   const bars = Object.entries(SOURCES).map(([s, name]) => {
     const has = film[s] != null, votes = film[s + "_n"];
@@ -518,7 +529,7 @@ function card(film) {
     el("div", {}, poster, film.trailer && el("a", { className: "trailer", textContent: "Watch Trailer", href: "https://www.youtube.com/watch?v=" + film.trailer, target: "_blank", rel: "noopener" })),
     el("div", {}, el("h3", { textContent: film.title }), el("div", { textContent: meta }), el("div", { textContent: film.genres.slice(0, 4).join(", ") }),
       el("p", { textContent: film.description || "" }),
-      (film.directors.length + film.actors.length > 0) && el("div", { className: "people" }, people("Director:", film.directors), people("Cast:", film.actors))),
+      (film.directors.length + film.actors.length > 0) && el("div", { className: "people" }, people("Director:", film.directors.slice(0, 3)), people("Cast:", film.actors.slice(0, 5)))),
     el("div", { className: "scores" }, avg, ...bars, have < used.length && el("div", { className: "partial", textContent: `${have} of ${used.length} sources` })),
     marks);
   return node;
@@ -527,15 +538,16 @@ function card(film) {
 function setMark(film, kind, on, button) {
   const kinds = marksOf(film).filter(k => k !== kind);
   if (on) kinds.push(kind);
-  if (kinds.length) prefs.marks[film.id] = kinds; else delete prefs.marks[film.id];
-  save();
+  marks = stored("flckeern-marks");
+  if (kinds.length) marks[film.id] = kinds; else delete marks[film.id];
+  store("flckeern-marks", marks);
   button.classList.toggle("on", on);
   button.ariaPressed = String(on);
 }
 function mark(film, kind, button, node) {
   const on = !marksOf(film).includes(kind);
   setMark(film, kind, on, button);
-  const browsing = !mode.list && !mode.title;
+  const browsing = !mode.list && !mode.title && !mode.person;
   const leaves = mode.list === kind ? !on : browsing && on && (kind === "seen" || kind === "ignored") && !prefs.filters["show_" + kind];
   if (!leaves) return;
   const at = results.indexOf(film), next = node.nextSibling, parent = node.parentNode, mine = run;
@@ -555,14 +567,32 @@ function toast(text, undo) {
   document.body.append(box);
   toastTimer = setTimeout(() => box.remove(), 6000);
 }
-function browsePerson(name) {
-  // Show everything they made, not just what passes the current filters.
-  prefs.filters = { person: name, rt_n_min: "0" };
-  writeFilters(prefs.filters); save();
-  go({});
-  $("#heading").textContent = "Movies with " + name;
+const personUrl = name => "?person=" + encodeURIComponent(name);
+function personLink(name) { // a real link, so it can also be opened in a new tab
+  return el("a", { textContent: name, href: location.pathname + personUrl(name), onclick: e => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    go({ person: name });
+  } });
 }
-function go(next) { mode = next; if (!mode.title) $("#find").title.value = ""; scrollTo(0, 0); start(); }
+function modeFromUrl() {
+  const person = new URLSearchParams(location.search).get("person");
+  return person ? { person, sort: "avg", dir: "desc" } : {};
+}
+function go(next) {
+  history.replaceState({ mode, shown, y: scrollY }, ""); // so Back returns to the same spot
+  mode = next.person ? { sort: "avg", dir: "desc", ...next } : next;
+  history.pushState({ mode }, "", location.pathname + (mode.person ? personUrl(mode.person) : ""));
+  showMode();
+}
+function showMode(state) {
+  $("#find").title.value = mode.title || "";
+  start();
+  while (state?.shown > shown && shown < results.length) load();
+  scrollTo(0, state?.y || 0);
+}
+history.scrollRestoration = "manual";
+addEventListener("popstate", e => { mode = e.state?.mode || modeFromUrl(); if (films.length) showMode(e.state); });
 
 // ---------- events ----------
 $("#side").append(...[["", "All films", "search"], ...Object.entries(LISTS).map(([k, n]) => [k, n, k])].map(([list, name, ic]) => {
@@ -570,15 +600,21 @@ $("#side").append(...[["", "All films", "search"], ...Object.entries(LISTS).map(
   b.dataset.list = list;
   return b;
 }), el("button", { title: "Settings", ariaLabel: "Settings", onclick: () => $("#settings").showModal() }, icon("settings")));
+function setOrder(sort, dir) {
+  Object.assign(order(), { sort, dir });
+  seed = newSeed();
+  if (!mode.person) save("sort", "dir");
+  start();
+}
 $("#home").onclick = () => go({});
 $("#find").onsubmit = e => { e.preventDefault(); const title = e.target.elements.title.value.trim(); go(title ? { title } : {}); };
-form.onsubmit = e => { e.preventDefault(); prefs.filters = readFilters(); save(); start(); };
-$("#reset").onclick = () => { prefs.filters = {}; writeFilters({}); save(); start(); };
+form.onsubmit = e => { e.preventDefault(); prefs.filters = readFilters(); save("filters"); start(); };
+$("#reset").onclick = () => { prefs.filters = {}; writeFilters({}); save("filters"); start(); };
 $("#more").onclick = () => showMore(!prefs.more);
-$("#sort").onchange = e => { prefs.sort = e.target.value; prefs.dir = prefs.sort === "title" ? "asc" : "desc"; seed = newSeed(); save(); start(); };
-$("#dir").onclick = () => { prefs.dir = prefs.dir === "asc" ? "desc" : "asc"; save(); start(); };
-$("#shuffle").onclick = () => { prefs.sort = "random"; seed = newSeed(); save(); start(); };
-$$("[data-view]").forEach(b => b.onclick = () => { prefs.view = b.dataset.view; save(); start(); });
+$("#sort").onchange = e => { setOrder(e.target.value, e.target.value === "title" ? "asc" : "desc"); };
+$("#dir").onclick = () => { setOrder(order().sort, order().dir === "asc" ? "desc" : "asc"); };
+$("#shuffle").onclick = () => setOrder("random", "desc");
+$$("[data-view]").forEach(b => b.onclick = () => { prefs.view = b.dataset.view; save("view"); start(); });
 
 $("#weights").append(...Object.entries(SOURCES).map(([s, name]) => {
   const out = el("output", { textContent: prefs.weights[s] });
@@ -587,7 +623,7 @@ $("#weights").append(...Object.entries(SOURCES).map(([s, name]) => {
   input.onchange = () => {
     const weights = { ...prefs.weights, [s]: +input.value };
     if (!Object.values(weights).some(w => w > 0)) { input.value = 1; out.textContent = 1; weights[s] = 1; }
-    prefs.weights = weights; save(); start();
+    prefs.weights = weights; save("weights"); start();
   };
   return el("label", { className: "weight" }, s === "rt" ? "Rotten Tomatoes" : name, input, out);
 }));
@@ -627,6 +663,7 @@ function open(data) {
   writeFilters(prefs.filters);
   showMore(prefs.more);
   $("#gate").hidden = true; $("#side").hidden = $("#page").hidden = false;
+  mode = modeFromUrl();
   start();
 }
 (async () => {
