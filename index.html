@@ -198,7 +198,7 @@ dialog .end button { border: 1px solid #4caf50; border-radius: 4px; padding: 7px
     <div data-slider="year" data-label="Year" data-low="1900"></div>
     <div data-slider="avg" data-label="Average Rating"></div>
     <div class="more" hidden>
-      <div data-slider="runtime" data-label="Runtime (min)" data-high="300"></div>
+      <div data-slider="runtime" data-label="Runtime" data-high="300"></div>
       <details><summary>Critic Rating</summary><div data-slider="rt" data-label="Rotten Tomatoes"></div></details>
       <details><summary>Metacritic Rating</summary><div data-slider="mc" data-label="Metacritic" data-votes="10,20,40"></div></details>
       <details><summary>IMDb Rating</summary><div data-slider="imdb" data-label="IMDb" data-votes="5000,25000,100000,500000"></div></details>
@@ -281,6 +281,7 @@ function el(tag, props = {}, ...children) {
 $$("[data-icon]").forEach(b => b.append(icon(b.dataset.icon)));
 
 // ---------- saved settings ----------
+const duration = min => [min >= 60 && Math.floor(min / 60) + "h", (min % 60 || min < 60) && min % 60 + "m"].filter(Boolean).join(" ");
 const newSeed = () => Math.random().toString(36).slice(2);
 const saved = (() => { try { return JSON.parse(localStorage.flckeern) || {}; } catch { return {}; } })();
 const prefs = { marks: {}, sort: "avg", dir: "desc", view: "list", weights: { rt: 1, mc: 1, imdb: 1, lb: 1 }, filters: {}, more: false, ...saved };
@@ -301,7 +302,7 @@ $$("[data-slider]").forEach(box => {
     if (+a.value > +b.value) (e && e.target === b ? b : a).value = e && e.target === b ? a.value : b.value;
     for (const [input, out] of [[a, oa], [b, ob]]) {
       const part = (input.value - low) / (high - low);
-      out.textContent = input.value + (name === "runtime" && +input.value === high ? "+" : "");
+      out.textContent = name === "runtime" ? duration(+input.value) + (+input.value === high ? "+" : "") : input.value;
       out.style.left = `calc(${part * 100}% + ${13 - part * 26}px)`;
     }
     a.style.zIndex = a.value > (low + high) / 2 ? 2 : 1; b.style.zIndex = a.style.zIndex === "2" ? 1 : 2;
@@ -494,7 +495,7 @@ function card(film) {
     b.onclick = () => mark(film, kind, b, node);
     return b;
   }));
-  const meta = [film.year, film.runtime && `${film.runtime} min`].filter(Boolean).join(" · ");
+  const meta = [film.year, film.runtime && duration(film.runtime)].filter(Boolean).join(" · ");
   let node;
   if (grid) {
     node = el("article", { className: "film", title: film.description || "" },
