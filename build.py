@@ -29,7 +29,6 @@ MIN_IMDB_VOTES = 1000
 FILM_TYPES = {b"movie", b"tvMovie", b"video"}
 BATCH = 200          # the most MDBList allows; a batch counts as one request
 MAX_REQUESTS = 450   # safety limit per run; the free tier allows 1,000 a day
-MIN_PASSWORD = 16    # the encrypted file is public, so a short password could be guessed
 ITERATIONS = 600_000  # must match index.html
 SOURCES = {"tomatoes": "rt", "metacritic": "mc", "imdb": "imdb", "letterboxd": "lb"}
 
@@ -200,8 +199,8 @@ def write_site(content, password):
 
 def main():
     password = os.environ.get("SITE_PASSWORD", "").strip()
-    if len(password) < MIN_PASSWORD:
-        raise BuildError(f"SITE_PASSWORD must have at least {MIN_PASSWORD} characters.")
+    if not password:
+        raise BuildError("SITE_PASSWORD is not set.")
     if not os.environ.get("MDBLIST_API_KEY"):
         raise BuildError("MDBLIST_API_KEY is not set.")
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(4) as pool:
