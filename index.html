@@ -86,7 +86,7 @@ details input[type=text] { background: #333; border: 0; border-radius: 4px; padd
 .people a:hover { color: #4caf50; }
 .scores { text-align: center; }
 .avg { width: 65px; height: 65px; border-radius: 50%; margin: 3px auto 17px; font-size: 32px; line-height: 65px; color: #fff; text-align: center; background: #4caf50; }
-.avg.top { background: #1b7a34; } .avg.low { background: #c62828; } .avg.none { background: #4d4d4d; }
+.avg.mid { background: #c77700; } .avg.low { background: #c62828; } .avg.none { background: #4d4d4d; }
 .bar { position: relative; display: block; height: 20px; border-radius: 5px; overflow: hidden; margin-bottom: 17px; font-size: 13px; line-height: 20px; color: #fff; text-decoration: none; text-align: left; }
 .bar i { position: absolute; inset: 0 auto 0 0; background: #4d4d4d; }
 .bar b { position: absolute; left: 5px; font-weight: 400; } .bar em { position: absolute; right: 5px; font-style: normal; }
@@ -491,7 +491,7 @@ function card(film) {
   const used = Object.keys(SOURCES).filter(s => prefs.weights[s] > 0);
   const have = used.filter(s => film[s] != null).length;
   const avgShown = round(film.avg);
-  const cls = avgShown == null ? "none" : avgShown >= 70 ? "top" : avgShown >= 60 ? "" : "low";
+  const cls = avgShown == null ? "none" : avgShown >= 70 ? "" : avgShown >= 50 ? "mid" : "low";
   const avg = el("div", { className: "avg " + cls, textContent: avgShown ?? "–", title: `Average of ${have} of ${used.length} sources` });
   const lbUrl = film.lb_path ? "https://letterboxd.com" + film.lb_path : `https://letterboxd.com/imdb/${film.id}/`;
   const missing = () => el("div", { className: "poster noposter", textContent: film.title });
