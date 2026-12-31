@@ -73,8 +73,8 @@ def list_films(ratings, basics):
     return [i.decode() for i in sorted(films, key=lambda i: -votes[i])]
 
 
-def list_people(ids, principals, names_file):
-    """film id -> (directors, actors), in IMDb's billing order. The page shows only the first few."""
+def list_people(ids, principals, crew, names_file):
+    """film id -> (directors, actors, writers), in IMDb's billing order. The page shows only the first few."""
     wanted = {i.encode() for i in ids}
     credits, needed = {}, set()
     with gzip.open(principals, "rb") as f:
@@ -82,7 +82,7 @@ def list_people(ids, principals, names_file):
             imdb_id, _, person, job, _ = line.split(b"\t", 4)
             if imdb_id not in wanted:
                 continue
-            directors, actors = credits.setdefault(imdb_id.decode(), ([], []))
+            directors, actors, _ = credits.setdefault(imdb_id.decode(), ([], [], []))
             if job == b"director":
                 directors.append(person)
             elif job in (b"actor", b"actress"):
@@ -90,14 +90,22 @@ def list_people(ids, principals, names_file):
             else:
                 continue
             needed.add(person)
+    # The cast file leaves out some writers; the crew file has them all.
+    with gzip.open(crew, "rb") as f:
+        for line in f:
+            imdb_id, _, writers = line.rstrip(b"\n").split(b"\t")
+            if imdb_id in wanted and writers != b"\\N":
+                people = writers.split(b",")
+                credits.setdefault(imdb_id.decode(), ([], [], []))[2].extend(people)
+                needed.update(people)
     names = {}
     with gzip.open(names_file, "rb") as f:
         for line in f:
             person, name, _ = line.split(b"\t", 2)
             if person in needed:
                 names[person] = name.decode()
-    return {i: tuple([names[p] for p in group if p in names] for group in pair)
-            for i, pair in credits.items()}
+    return {i: tuple([names[p] for p in group if p in names] for group in groups)
+            for i, groups in credits.items()}
 
 
 # ---------- MDBList ----------
@@ -170,7 +178,7 @@ def pack(items, people):
                 scores[name], scores[name + "_n"] = round(rating["score"]), rating.get("votes")
                 urls[name] = path_of(rating.get("url"))
         poster, trailer = item.get("poster") or "", item.get("trailer") or ""
-        directors, actors = people.get(imdb_id, ([], []))
+        directors, actors, writers = people.get(imdb_id, ([], [], []))
         rows.append([
             imdb_id, item.get("title") or "Untitled", item.get("year"), item.get("released"),
             item.get("runtime"), [genres.add(g["title"]) for g in item.get("genres") or []],
@@ -179,7 +187,7 @@ def pack(items, people):
             trailer.split("v=", 1)[1] if trailer.startswith("https://www.youtube.com/watch?v=") else None,
             *(scores.get(k) for k in ("rt", "mc", "imdb", "lb", "rt_n", "mc_n", "imdb_n", "lb_n")),
             urls.get("rt"), urls.get("mc"), urls.get("lb"),
-            [names.add(n) for n in directors], [names.add(n) for n in actors]])
+            *([names.add(n) for n in group] for group in (directors, actors, writers))])
     return {"built": int(time.time()), "genres": genres.items, "people": names.items, "films": rows}
 
 
@@ -204,9 +212,9 @@ def main():
     if not os.environ.get("MDBLIST_API_KEY"):
         raise BuildError("MDBLIST_API_KEY is not set.")
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(4) as pool:
-        ratings, basics, principals, names = pool.map(lambda n: download(n, folder), (
+        ratings, basics, principals, crew, names = pool.map(lambda n: download(n, folder), (
             "title.ratings.tsv.gz", "title.basics.tsv.gz",
-            "title.principals.tsv.gz", "name.basics.tsv.gz"))
+            "title.principals.tsv.gz", "title.crew.tsv.gz", "name.basics.tsv.gz"))
         ids = list_films(ratings, basics)
         batches = [ids[i:i + BATCH] for i in range(0, len(ids), BATCH)]
         print(f"{len(ids):,} films to look up in {len(batches)} requests", flush=True)
@@ -216,7 +224,7 @@ def main():
         except BuildError:
             pool.shutdown(cancel_futures=True)
             raise
-        people = list_people(ids, principals, names)
+        people = list_people(ids, principals, crew, names)
     content = pack(items, people)
     # Rather than publish a half-empty site, fail and leave yesterday's version up.
     if len(content["films"]) < 0.9 * len(ids):

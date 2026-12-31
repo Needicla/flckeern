@@ -174,7 +174,7 @@ dialog .end button { border: 1px solid #4caf50; border-radius: 4px; padding: 7px
   <form class="filters" id="filters">
     <div class="row">
       <label>No. Critic Ratings:
-        <select name="rt_n_min"><option value="0">&gt; 0 or none</option><option value="20">&gt; 20</option><option value="50" selected>&gt; 50</option><option value="100">&gt; 100</option><option value="150">&gt; 150</option><option value="200">&gt; 200</option></select>
+        <select name="rt_n_min"><option value="0">&gt; 0 or none</option><option value="20">&gt; 20</option><option value="50">&gt; 50</option><option value="100">&gt; 100</option><option value="150">&gt; 150</option><option value="200">&gt; 200</option></select>
       </label>
       <label>Sources:
         <select name="sources"><option value="0">Any</option><option value="2">At least 2</option><option value="3">At least 3</option><option value="4">All 4</option></select>
@@ -203,7 +203,7 @@ dialog .end button { border: 1px solid #4caf50; border-radius: 4px; padding: 7px
       <details><summary>IMDb Rating</summary><div data-slider="imdb" data-label="IMDb" data-votes="5000,25000,100000,500000"></div></details>
       <details><summary>Letterboxd</summary><div data-slider="lb" data-label="Letterboxd" data-votes="5000,25000,100000,500000"></div></details>
       <details><summary>Search Fields</summary><div>
-        <div class="row"><label>Director or cast: <input type="text" name="person"></label></div>
+        <div class="row"><label>Director, writer or cast: <input type="text" name="person"></label></div>
         <div class="row" style="margin:0"><label>Words in the plot: <input type="text" name="plot"></label></div>
       </div></details>
     </div>
@@ -291,8 +291,9 @@ let marks = stored("flckeern-marks"); // film id -> lists it is on
 const save = (...keys) => store("flckeern", { ...stored("flckeern"), ...Object.fromEntries(keys.map(k => [k, prefs[k]])) });
 addEventListener("storage", e => { if (e.key === "flckeern-marks") marks = stored("flckeern-marks"); });
 let seed = newSeed();
-let mode = {};        // {} = browse, {list}, {title}, or {person, sort, dir}
-const order = () => mode.person ? mode : prefs; // a person's page has its own sorting
+let mode = {};        // {} = browse, {list}, {title}, or {person, sort, dir, filters}
+const view = () => mode.person ? mode : prefs; // a person's page has its own sorting and filters
+const personMode = person => ({ person, sort: "avg", dir: "desc", filters: { show_seen: "1", show_ignored: "1" } });
 let films = [], built = 0, results = [], shown = 0, run = 0;
 
 // ---------- filter controls ----------
@@ -351,7 +352,7 @@ function readFilters() {
     if (!c.name) continue;
     if (c.type === "checkbox") { if (c.checked) out[c.name] = "1"; }
     else if (c.type === "range") { if (c.value !== c.defaultValue) out[c.name] = c.value; }
-    else if (c.name === "rt_n_min" ? c.value !== "50" : c.value.trim() && c.value !== "0") out[c.name] = c.value.trim();
+    else if (c.value.trim() && c.value !== "0") out[c.name] = c.value.trim();
   }
   if (out.runtime_max === "300") delete out.runtime_max;
   $$(".drop").forEach(d => { const on = $$("input:checked", d).map(i => i.value); if (on.length) out[d.dataset.name] = on; });
@@ -362,7 +363,7 @@ function writeFilters(values) {
     if (!c.name) continue;
     if (c.type === "checkbox") c.checked = values[c.name] === "1";
     else if (c.type === "range") c.value = values[c.name] ?? c.defaultValue;
-    else c.value = values[c.name] ?? (c.name === "rt_n_min" ? "50" : c.tagName === "SELECT" ? c.options[0].value : "");
+    else c.value = values[c.name] ?? (c.tagName === "SELECT" ? c.options[0].value : "");
   }
   $$("[data-slider]").forEach(b => b.draw());
   $$(".drop").forEach(d => { const on = values[d.dataset.name] || []; $$("input", d).forEach(i => i.checked = on.includes(i.value)); d.draw?.(); });
@@ -378,7 +379,7 @@ function showMore(open) {
 // Lowercase without accents or punctuation, so "amelie" finds "Amélie".
 const fold = s => (s || "").normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}_\s]/gu, "").replace(/\s+/g, " ").trim();
 const FIELDS = ["id", "title", "year", "released", "runtime", "genres", "language", "description", "poster", "trailer",
-  "rt", "mc", "imdb", "lb", "rt_n", "mc_n", "imdb_n", "lb_n", "rt_path", "mc_path", "lb_path", "directors", "actors"]; // order set by build.py
+  "rt", "mc", "imdb", "lb", "rt_n", "mc_n", "imdb_n", "lb_n", "rt_path", "mc_path", "lb_path", "directors", "actors", "writers"]; // order set by build.py
 
 function unpack(data) {
   built = data.built;
@@ -386,8 +387,9 @@ function unpack(data) {
   films = data.films.map(row => {
     const f = {};
     FIELDS.forEach((name, i) => { f[name] = row[i]; });
-    f.names = [...f.directors, ...f.actors].map(i => folded[i]);
-    for (const [k, table] of [["genres", data.genres], ["directors", data.people], ["actors", data.people]]) f[k] = f[k].map(i => table[i]);
+    f.writers = f.writers || []; // absent in ratings built before writers were added
+    f.names = [...f.directors, ...f.writers, ...f.actors].map(i => folded[i]);
+    for (const [k, table] of [["genres", data.genres], ["directors", data.people], ["actors", data.people], ["writers", data.people]]) f[k] = f[k].map(i => table[i]);
     f.folded = fold(f.title);
     return f;
   });
@@ -414,12 +416,8 @@ function matcher() {
     const title = fold(mode.title);
     return f => title !== "" && f.folded.includes(title);
   }
-  if (mode.person) { // everything they made: no filters at all
-    const person = fold(mode.person);
-    return f => f.names.includes(person);
-  }
   if (mode.list) return f => marksOf(f).includes(mode.list);
-  const p = { rt_n_min: "50", ...prefs.filters };
+  const p = view().filters, who = fold(mode.person);
   const person = fold(p.person), plot = (p.plot || "").toLowerCase();
   const include = p.genres || [], exclude = p.exclude || [];
   const hidden = ["seen", "ignored"].filter(k => p["show_" + k] !== "1");
@@ -427,7 +425,7 @@ function matcher() {
   const ranges = ["year", "avg", "runtime", ...Object.keys(SOURCES)]
     .filter(k => p[k + "_min"] || p[k + "_max"]).map(k => [k, +(p[k + "_min"] || 0), +(p[k + "_max"] || Infinity)]);
   const votes = Object.keys(SOURCES).map(s => [s + "_n", +(p[s + "_n_min"] || 0)]).filter(v => v[1] > 0);
-  return f => f.avg != null
+  return f => (who ? f.names.includes(who) : f.avg != null)
     && !hidden.some(k => marksOf(f).includes(k))
     && (!person || f.names.some(n => n.includes(person)))
     && (!plot || (f.description || "").toLowerCase().includes(plot))
@@ -440,7 +438,7 @@ function matcher() {
 }
 function search() {
   for (const f of films) f.avg = average(f);
-  const field = order().sort, up = order().dir === "asc" && field !== "random" ? 1 : -1;
+  const field = view().sort, up = view().dir === "asc" && field !== "random" ? 1 : -1;
   const key = field === "random" ? f => shuffleKey(f.id) : field === "title" ? f => f.folded : f => f[field];
   const pairs = films.filter(matcher()).map(f => [f, key(f)]);
   pairs.sort(([, a], [, b]) => a == null || b == null ? (a == null) - (b == null) : a < b ? -up : a > b ? up : 0);
@@ -456,8 +454,8 @@ function start() {
   run++;
   $("#films").replaceChildren();
   $("#films").className = prefs.view;
-  $("#filters").hidden = !!(mode.list || mode.title || mode.person);
-  const { sort, dir } = order();
+  $("#filters").hidden = !!(mode.list || mode.title);
+  const { sort, dir } = view();
   $("#sort").value = sort;
   $("#dir").textContent = dir === "asc" ? "↑" : "↓";
   $("#dir").title = dir === "asc" ? "Lowest first" : "Highest first";
@@ -466,7 +464,7 @@ function start() {
   $$("[data-view]").forEach(b => b.classList.toggle("on", b.dataset.view === prefs.view));
   $$("#side [data-list]").forEach(b => b.classList.toggle("on", (mode.list || "") === b.dataset.list && !mode.title && !mode.person));
   $("#heading").textContent = mode.title ? `Results for “${mode.title}”` : mode.person ? `Movies with ${mode.person}` : mode.list ? LISTS[mode.list] : "The Best Movies";
-  $("#intro").textContent = mode.list || mode.title || mode.person ? "" : "Below is a list of movies ranked from best to worst using an average of critic and audience ratings. Click on an actor or director to browse a list of their top rated movies!";
+  $("#intro").textContent = mode.list || mode.title || mode.person ? "" : "Below is a list of movies ranked from best to worst using an average of critic and audience ratings. Click on an actor, director or writer to browse a list of their top rated movies!";
   results = search();
   shown = 0;
   load();
@@ -482,7 +480,7 @@ function drawNote() {
   const n = results.length;
   $("#count").textContent = mode.list || mode.title || mode.person ? `${n.toLocaleString()} ${n === 1 ? "movie" : "movies"}` : `Here are the top rated movies right now: ${n.toLocaleString()} found`;
   $("#note").textContent = n ? (shown >= n ? "That's all of them." : "")
-    : mode.person ? "No films here with that person." : mode.title ? "No film here has that title." : mode.list ? "Nothing here yet. Use the icons next to a film to add it." : "No films match these filters.";
+    : mode.person && !films.some(f => f.names.includes(fold(mode.person))) ? "No films here with that person." : mode.title ? "No film here has that title." : mode.list ? "Nothing here yet. Use the icons next to a film to add it." : "No films match these filters.";
 }
 const maybeLoad = () => { if (shown < results.length && $("#note").getBoundingClientRect().top < innerHeight + 900) load(); };
 addEventListener("scroll", maybeLoad, { passive: true });
@@ -529,7 +527,7 @@ function card(film) {
     el("div", {}, poster, film.trailer && el("a", { className: "trailer", textContent: "Watch Trailer", href: "https://www.youtube.com/watch?v=" + film.trailer, target: "_blank", rel: "noopener" })),
     el("div", {}, el("h3", { textContent: film.title }), el("div", { textContent: meta }), el("div", { textContent: film.genres.slice(0, 4).join(", ") }),
       el("p", { textContent: film.description || "" }),
-      (film.directors.length + film.actors.length > 0) && el("div", { className: "people" }, people("Director:", film.directors.slice(0, 3)), people("Cast:", film.actors.slice(0, 5)))),
+      (film.names.length > 0) && el("div", { className: "people" }, people("Director:", film.directors.slice(0, 3)), people("Writer:", film.writers.slice(0, 3)), people("Cast:", film.actors.slice(0, 5)))),
     el("div", { className: "scores" }, avg, ...bars, have < used.length && el("div", { className: "partial", textContent: `${have} of ${used.length} sources` })),
     marks);
   return node;
@@ -547,8 +545,8 @@ function setMark(film, kind, on, button) {
 function mark(film, kind, button, node) {
   const on = !marksOf(film).includes(kind);
   setMark(film, kind, on, button);
-  const browsing = !mode.list && !mode.title && !mode.person;
-  const leaves = mode.list === kind ? !on : browsing && on && (kind === "seen" || kind === "ignored") && !prefs.filters["show_" + kind];
+  const browsing = !mode.list && !mode.title;
+  const leaves = mode.list === kind ? !on : browsing && on && (kind === "seen" || kind === "ignored") && !view().filters["show_" + kind];
   if (!leaves) return;
   const at = results.indexOf(film), next = node.nextSibling, parent = node.parentNode, mine = run;
   results.splice(at, 1); shown--; node.remove(); drawNote(); maybeLoad();
@@ -577,22 +575,24 @@ function personLink(name) { // a real link, so it can also be opened in a new ta
 }
 function modeFromUrl() {
   const person = new URLSearchParams(location.search).get("person");
-  return person ? { person, sort: "avg", dir: "desc" } : {};
+  return person ? personMode(person) : {};
 }
+const modeFrom = state => state?.mode && (!state.mode.person || state.mode.filters) ? state.mode : modeFromUrl();
 function go(next) {
   history.replaceState({ mode, shown, y: scrollY }, ""); // so Back returns to the same spot
-  mode = next.person ? { sort: "avg", dir: "desc", ...next } : next;
+  mode = next.person ? personMode(next.person) : next;
   history.pushState({ mode }, "", location.pathname + (mode.person ? personUrl(mode.person) : ""));
   showMode();
 }
 function showMode(state) {
   $("#find").title.value = mode.title || "";
+  writeFilters(view().filters);
   start();
   while (state?.shown > shown && shown < results.length) load();
   scrollTo(0, state?.y || 0);
 }
 history.scrollRestoration = "manual";
-addEventListener("popstate", e => { mode = e.state?.mode || modeFromUrl(); if (films.length) showMode(e.state); });
+addEventListener("popstate", e => { mode = modeFrom(e.state); if (films.length) showMode(e.state); });
 
 // ---------- events ----------
 $("#side").append(...[["", "All films", "search"], ...Object.entries(LISTS).map(([k, n]) => [k, n, k])].map(([list, name, ic]) => {
@@ -600,19 +600,26 @@ $("#side").append(...[["", "All films", "search"], ...Object.entries(LISTS).map(
   b.dataset.list = list;
   return b;
 }), el("button", { title: "Settings", ariaLabel: "Settings", onclick: () => $("#settings").showModal() }, icon("settings")));
+// A person's settings stay with that page (also after a reload); everything else is remembered.
+const keep = (...keys) => mode.person ? history.replaceState({ mode }, "") : save(...keys);
+function setFilters(filters) {
+  view().filters = filters;
+  keep("filters");
+  start();
+}
 function setOrder(sort, dir) {
-  Object.assign(order(), { sort, dir });
+  Object.assign(view(), { sort, dir });
   seed = newSeed();
-  if (!mode.person) save("sort", "dir");
+  keep("sort", "dir");
   start();
 }
 $("#home").onclick = () => go({});
 $("#find").onsubmit = e => { e.preventDefault(); const title = e.target.elements.title.value.trim(); go(title ? { title } : {}); };
-form.onsubmit = e => { e.preventDefault(); prefs.filters = readFilters(); save("filters"); start(); };
-$("#reset").onclick = () => { prefs.filters = {}; writeFilters({}); save("filters"); start(); };
+form.onsubmit = e => { e.preventDefault(); setFilters(readFilters()); };
+$("#reset").onclick = () => { const clear = mode.person ? personMode("").filters : {}; writeFilters(clear); setFilters(clear); };
 $("#more").onclick = () => showMore(!prefs.more);
 $("#sort").onchange = e => { setOrder(e.target.value, e.target.value === "title" ? "asc" : "desc"); };
-$("#dir").onclick = () => { setOrder(order().sort, order().dir === "asc" ? "desc" : "asc"); };
+$("#dir").onclick = () => { setOrder(view().sort, view().dir === "asc" ? "desc" : "asc"); };
 $("#shuffle").onclick = () => setOrder("random", "desc");
 $$("[data-view]").forEach(b => b.onclick = () => { prefs.view = b.dataset.view; save("view"); start(); });
 
@@ -660,10 +667,10 @@ function open(data) {
   const old = Date.now() / 1000 - built > 3 * 86400;
   $("#status").textContent = `${films.length.toLocaleString()} films. Ratings updated ${new Date(built * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}.${old ? " The daily update seems to have stopped: check the Actions tab on GitHub." : ""}`;
   $("#status").classList.toggle("bad", old);
-  writeFilters(prefs.filters);
+  mode = history.state?.mode?.person ? modeFrom(history.state) : modeFromUrl();
+  writeFilters(view().filters);
   showMore(prefs.more);
   $("#gate").hidden = true; $("#side").hidden = $("#page").hidden = false;
-  mode = modeFromUrl();
   start();
 }
 (async () => {
