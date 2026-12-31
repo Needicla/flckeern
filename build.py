@@ -6,6 +6,7 @@ Runs daily on GitHub (.github/workflows/update.yml) and uses about 275 MDBList r
 import gzip
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -73,13 +74,26 @@ def list_films(ratings, basics):
     return [i.decode() for i in sorted(films, key=lambda i: -votes[i])]
 
 
+def writer_rank(role):
+    """0 for whoever wrote the script, 2 for source material such as a novel, 1 for the rest."""
+    role = role.lower()
+    if re.match(r"based|from |inspired|suggested|earlier", role):
+        return 2
+    if re.search(r"screenplay|written|writer|script|scenario|teleplay|adapt", role) and "additional" not in role:
+        return 0
+    if re.search(r"novel|book|comic|manga|character|short story|\bplay\b|series|creator|memoir|article", role):
+        return 2
+    return 1
+
+
 def list_people(ids, principals, crew, names_file):
     """film id -> (directors, actors, writers), in IMDb's billing order. The page shows only the first few."""
     wanted = {i.encode() for i in ids}
-    credits, needed = {}, set()
+    credits, needed, ranks = {}, set(), {}
+    last = None, 1  # film and rank of the previous writer
     with gzip.open(principals, "rb") as f:
         for line in f:
-            imdb_id, _, person, job, _ = line.split(b"\t", 4)
+            imdb_id, _, person, job, details = line.split(b"\t", 4)
             if imdb_id not in wanted:
                 continue
             directors, actors, _ = credits.setdefault(imdb_id.decode(), ([], [], []))
@@ -87,6 +101,13 @@ def list_people(ids, principals, crew, names_file):
                 directors.append(person)
             elif job in (b"actor", b"actress"):
                 actors.append(person)
+            elif job == b"writer":
+                role = details.split(b"\t")[0].decode()
+                # "with" and "and" continue the credit above them.
+                if role not in ("with", "and") or last[0] != imdb_id:
+                    last = imdb_id, writer_rank(role)
+                ranks[imdb_id, person] = last[1]
+                continue
             else:
                 continue
             needed.add(person)
@@ -95,7 +116,7 @@ def list_people(ids, principals, crew, names_file):
         for line in f:
             imdb_id, _, writers = line.rstrip(b"\n").split(b"\t")
             if imdb_id in wanted and writers != b"\\N":
-                people = writers.split(b",")
+                people = sorted(writers.split(b","), key=lambda p: ranks.get((imdb_id, p), 1))
                 credits.setdefault(imdb_id.decode(), ([], [], []))[2].extend(people)
                 needed.update(people)
     names = {}
