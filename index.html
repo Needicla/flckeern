@@ -677,7 +677,7 @@ function open(data) {
   const note = $("#gatenote"), ask = text => { $("#unlock").hidden = false; note.textContent = text; $("#password").focus(); };
   let file;
   try {
-    const res = await fetch("films.bin");
+    const res = await fetch("films.bin", { cache: "no-cache" }); // ask for a newer file, download only if there is one
     if (!res.ok) throw new Error();
     file = await res.arrayBuffer();
   } catch { note.textContent = "The ratings couldn't be downloaded. Check your connection and reload."; return; }
